@@ -11,6 +11,8 @@ Each package contains:
   ([bitoscope-sigrok-bridge](https://github.com/megabyte1024/bitoscope-sigrok-bridge))
 - the FX2LA driver for logic analyzers built on the Cypress FX2
   ([bitoscope-fx2la](https://github.com/megabyte1024/bitoscope-fx2la))
+- the driver for the WeAct Studio Logic Analyzer V2
+  ([bitoscope-weact-la2](https://github.com/megabyte1024/bitoscope-weact-la2))
 
 ## Download
 
@@ -30,6 +32,7 @@ The Windows zip file above holds everything. Smaller zip files hold one part eac
 | `bitoscope-<version>-windows-x64-application.zip` | Bitoscope with all decoders and the demo driver |
 | `bitoscope-<version>-windows-x64-dla-driver.zip` | FNIRSI DLA-16 driver and the libraries it needs |
 | `bitoscope-<version>-windows-x64-fx2la-driver.zip` | FX2LA driver, its firmware and the USB library |
+| `bitoscope-<version>-windows-x64-weact-la2-driver.zip` | WeAct Studio Logic Analyzer V2 driver and the USB library |
 | `bitoscope-<version>-windows-x64-sigrok-bridge-driver.zip` | sigrok bridge driver, libsigrok, its libraries, firmware and the USB library |
 
 Unpack a driver zip file into the same folder as the application zip file: its files go into the

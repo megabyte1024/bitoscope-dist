@@ -23,7 +23,7 @@ Set-StrictMode -Version 3
 
 $Manufacturer = 'Bitoscope project'
 $ProjectUrl = 'https://github.com/megabyte1024/bitoscope'
-$Repos = [ordered]@{ main = 'bitoscope'; dla = 'bitoscope-fnirsi-dla'; bridge = 'bitoscope-sigrok-bridge'; fx2la = 'bitoscope-fx2la' }
+$Repos = [ordered]@{ main = 'bitoscope'; dla = 'bitoscope-fnirsi-dla'; bridge = 'bitoscope-sigrok-bridge'; fx2la = 'bitoscope-fx2la'; weact = 'bitoscope-weact-la2' }
 $NetworkAttempts = 4
 
 function Get-VcpkgRoot {
@@ -104,6 +104,10 @@ function Invoke-Build {
     Invoke-Step 'Configure fx2la' 'cmake' @('-S', $fx2la, '-B', "$fx2la\build", '-DCMAKE_CONFIGURATION_TYPES=Release',
         "-DCMAKE_TOOLCHAIN_FILE=$toolchain") -Logs $logs -Attempts $NetworkAttempts
     Invoke-Step 'Build fx2la' 'cmake' @('--build', "$fx2la\build", '--config', 'Release') -Logs $logs
+    $weact = Get-Source 'weact'
+    Invoke-Step 'Configure weact' 'cmake' @('-S', $weact, '-B', "$weact\build", '-DCMAKE_CONFIGURATION_TYPES=Release',
+        "-DCMAKE_TOOLCHAIN_FILE=$toolchain") -Logs $logs -Attempts $NetworkAttempts
+    Invoke-Step 'Build weact' 'cmake' @('--build', "$weact\build", '--config', 'Release') -Logs $logs
 
     Invoke-CMakeProject 'dla' @() @("-DCMAKE_TOOLCHAIN_FILE=$toolchain")
     $main = Get-Source 'main'
@@ -151,7 +155,7 @@ function Invoke-Stage($Data) {
     }
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     $owners = @{}
-    foreach ($key in @('main', 'dla', 'bridge', 'fx2la')) {
+    foreach ($key in @('main', 'dla', 'bridge', 'fx2la', 'weact')) {
         $source = Get-Source $key
         if (-not (Test-Path -LiteralPath "$source\build\CMakeCache.txt")) { throw "$($Repos[$key]) is not built: run target build first" }
         $prefix = Join-Path $installs $key
@@ -170,6 +174,7 @@ function Invoke-Stage($Data) {
     Copy-License (Join-Path (Get-Source 'dla') 'LICENSE') $licenses 'fnirsi_dla-LICENSE.txt'
     Copy-License (Join-Path $bridge 'COPYING') $licenses 'sigrok_bridge-COPYING.txt'
     Copy-License (Join-Path (Get-Source 'fx2la') 'COPYING') $licenses 'fx2la-COPYING.txt'
+    Copy-License (Join-Path (Get-Source 'weact') 'LICENSE') $licenses 'weact_la2-LICENSE.txt'
     Copy-License (Join-Path $bridge 'third_party\libsigrok\COPYING') $licenses 'libsigrok-COPYING.txt'
     foreach ($port in Get-ChildItem -LiteralPath "$bridge\third_party\vcpkg_installed\x64-windows\share" -Directory) {
         $copyright = Join-Path $port.FullName 'copyright'
@@ -210,12 +215,7 @@ function Get-Product($Data) {
     }
 }
 
-$PartialZips = [ordered]@{
-    application = 'application'
-    Dla = 'dla-driver'
-    Bridge = 'sigrok-bridge-driver'
-    Fx2la = 'fx2la-driver'
-}
+$PartialZips = Get-PartialZips
 
 function Get-PackagePath($Data, [string]$Format, [string]$Part = '') {
     $base = Join-Path $Out "$($Naming.Base)-windows-x64"

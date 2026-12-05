@@ -10,7 +10,7 @@ function Read-Manifest([string]$Path) {
     if ($manifest.version -notmatch '^\d+\.\d+\.\d+$') {
         throw "manifest version '$($manifest.version)' is not MAJOR.MINOR.PATCH"
     }
-    foreach ($name in @('bitoscope', 'bitoscope-fnirsi-dla', 'bitoscope-sigrok-bridge', 'bitoscope-fx2la')) {
+    foreach ($name in @('bitoscope', 'bitoscope-fnirsi-dla', 'bitoscope-sigrok-bridge', 'bitoscope-fx2la', 'bitoscope-weact-la2')) {
         $repo = @($manifest.repos | Where-Object { $_.name -eq $name })
         if ($repo.Count -ne 1) { throw "manifest must name repo $name once" }
         if ($repo[0].commit -notmatch '^[0-9a-f]{40}$') { throw "manifest: commit of $name is not 40 hex digits" }
@@ -164,7 +164,7 @@ function Sync-Repo($Repo, [string]$Folder, [string]$Logs) {
     if (Test-Path -LiteralPath (Join-Path $Folder '.git')) {
         $head = & git -C $Folder rev-parse HEAD 2>$null
         if ($LASTEXITCODE -eq 0 -and $head -eq $Repo.commit) {
-            Write-Host "==> $($Repo.name) is at $($Repo.tag) ($($Repo.commit))"
+            Write-Host "==> $($Repo.name) is at $(Get-RefText $Repo) ($($Repo.commit))"
             return
         }
         Remove-Item -LiteralPath $Folder -Recurse -Force

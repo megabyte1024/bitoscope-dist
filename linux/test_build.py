@@ -20,10 +20,16 @@ class ManifestTest(unittest.TestCase):
         manifest = build.parse_manifest(MANIFEST)
         self.assertEqual(sorted(manifest.repos), sorted(build.REPOS.values()))
 
-    def test_names_application_and_all_three_drivers(self):
+    def test_names_application_and_all_drivers(self):
         manifest = build.parse_manifest(MANIFEST)
         self.assertEqual(sorted(manifest.repos), ["bitoscope", "bitoscope-fnirsi-dla", "bitoscope-fx2la",
-                                                  "bitoscope-sigrok-bridge"])
+                                                  "bitoscope-sigrok-bridge", "bitoscope-weact-la2"])
+
+    def test_refuses_manifest_without_weact_la2(self):
+        data = json.loads(MANIFEST)
+        data["repos"] = [repo for repo in data["repos"] if repo["name"] != "bitoscope-weact-la2"]
+        with self.assertRaisesRegex(build.DistError, "bitoscope-weact-la2 once"):
+            build.parse_manifest(json.dumps(data))
 
     def test_refuses_manifest_without_fx2la(self):
         data = json.loads(MANIFEST)
@@ -126,6 +132,25 @@ class NightlyNotesTest(unittest.TestCase):
         manifest = self.nightly()
         notes = "\n".join(line for line in self.notes(manifest).splitlines() if "bitoscope-sigrok-bridge" not in line)
         self.assertTrue(build.nightly_changed(manifest, notes))
+
+
+class SyncTest(unittest.TestCase):
+    def test_source_at_commit_of_branch_entry_is_kept_and_named_by_branch(self):
+        import contextlib
+        import io
+        import subprocess
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "repo"
+            subprocess.run(["git", "init", "--quiet", str(folder)], check=True)
+            subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit",
+                            "--quiet", "--allow-empty", "-m", "one"], check=True)
+            commit = build.git_output(folder, "rev-parse", "HEAD")
+            repo = build.Repo("bitoscope-weact-la2", "https://example.invalid/none.git", None, commit, "main")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                build.sync_repo(repo, folder, build.Steps(Path(root) / "logs"))
+            self.assertEqual(build.git_output(folder, "rev-parse", "HEAD"), commit)
+            self.assertIn(f"bitoscope-weact-la2 is at branch main ({commit})", output.getvalue())
 
 
 class RetryTest(unittest.TestCase):

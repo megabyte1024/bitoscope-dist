@@ -837,6 +837,7 @@ function New-FeatureFixture {
         'drivers\fnirsi_dla.exe' = @('libusb-1.0.dll', 'vcruntime140.dll')
         'drivers\fx2la.exe' = @('LIBUSB-1.0.DLL', 'msvcp140.dll', 'vcruntime140.dll')
         'drivers\sigrok_bridge.exe' = @('libsigrok.dll', 'vcruntime140.dll')
+        'drivers\weact_la2.exe' = @('libusb-1.0.dll', 'VCRUNTIME140.dll')
         'drivers\libsigrok.dll' = @('libusb-1.0.dll', 'glib-2.0-0.dll')
         'drivers\glib-2.0-0.dll' = @()
         'drivers\libusb-1.0.dll' = @()
@@ -846,6 +847,7 @@ function New-FeatureFixture {
     $relatives = @($imports.Keys) + @('drivers\sigrok-firmware\a.fw', 'bitoscope_gui.exe', 'assets\x.ttf', 'decoders\uart.exe', 'decoders\vcruntime140.dll')
     $owners = @{
         'drivers\demo.exe' = @('bitoscope'); 'drivers\fnirsi_dla.exe' = @('bitoscope-fnirsi-dla'); 'drivers\fx2la.exe' = @('bitoscope-fx2la'); 'drivers\sigrok_bridge.exe' = @('bitoscope-sigrok-bridge')
+        'drivers\weact_la2.exe' = @('bitoscope-weact-la2')
         'drivers\libsigrok.dll' = @('bitoscope-sigrok-bridge'); 'drivers\libusb-1.0.dll' = @('bitoscope-sigrok-bridge'); 'drivers\glib-2.0-0.dll' = @('bitoscope-sigrok-bridge')
         'drivers\sigrok-firmware\a.fw' = @('bitoscope-sigrok-bridge', 'bitoscope-fx2la')
     }
@@ -871,6 +873,13 @@ Test-Case 'driver package holds driver, every file it loads, firmware if it uses
     Assert-Equal @('drivers\fnirsi_dla.exe', 'drivers\libusb-1.0.dll', 'drivers\vcruntime140.dll', 'licenses\a.txt', 'licenses\SOURCES.txt') (Get-FixturePackageFiles 'Dla') 'DLA-16 files'
     Assert-Equal @('drivers\fx2la.exe', 'drivers\libusb-1.0.dll', 'drivers\msvcp140.dll', 'drivers\sigrok-firmware\a.fw', 'drivers\vcruntime140.dll', 'licenses\a.txt', 'licenses\SOURCES.txt') (Get-FixturePackageFiles 'Fx2la') 'FX2LA files'
     Assert-Equal @('drivers\glib-2.0-0.dll', 'drivers\libsigrok.dll', 'drivers\libusb-1.0.dll', 'drivers\sigrok_bridge.exe', 'drivers\sigrok-firmware\a.fw', 'drivers\vcruntime140.dll', 'licenses\a.txt', 'licenses\SOURCES.txt') (Get-FixturePackageFiles 'Bridge') 'sigrok bridge files'
+    Assert-Equal @('drivers\libusb-1.0.dll', 'drivers\vcruntime140.dll', 'drivers\weact_la2.exe', 'licenses\a.txt', 'licenses\SOURCES.txt') (Get-FixturePackageFiles 'WeactLa2') 'WeAct Studio LA2 files'
+}
+
+Test-Case 'every driver except demo has its own zip, demo is in application zip, names differ' {
+    $zips = Get-PartialZips
+    Assert-Equal @('application', 'Dla', 'Bridge', 'Fx2la', 'WeactLa2') @($zips.Keys) 'zip kinds in order'
+    Assert-Equal @('application', 'dla-driver', 'sigrok-bridge-driver', 'fx2la-driver', 'weact-la2-driver') @($zips.Values) 'zip names'
 }
 
 Test-Case 'whole package holds every file' {
@@ -917,20 +926,21 @@ Test-Case 'driver programs belong to their own feature only' {
     Assert-Equal @('Dla') @($features['drivers\fnirsi_dla.exe']) 'dla'
     Assert-Equal @('Bridge') @($features['drivers\sigrok_bridge.exe']) 'bridge'
     Assert-Equal @('Fx2la') @($features['drivers\fx2la.exe']) 'fx2la'
+    Assert-Equal @('WeactLa2') @($features['drivers\weact_la2.exe']) 'WeAct Studio LA2'
 }
 
 Test-Case 'library belongs to every feature whose programs load it, directly or through another library' {
     $fixture = New-FeatureFixture
     $features = Get-FixtureFeatures $fixture
-    Assert-Equal @('Bridge', 'Demo', 'Dla', 'Fx2la') @($features['drivers\vcruntime140.dll'] | Sort-Object) 'runtime needed by all'
+    Assert-Equal @('Bridge', 'Demo', 'Dla', 'Fx2la', 'WeactLa2') @($features['drivers\vcruntime140.dll'] | Sort-Object) 'runtime needed by all'
     Assert-Equal @('Fx2la') @($features['drivers\msvcp140.dll']) 'runtime of one'
-    Assert-Equal @('Bridge', 'Dla', 'Fx2la') @($features['drivers\libusb-1.0.dll'] | Sort-Object) 'libusb used by three'
+    Assert-Equal @('Bridge', 'Dla', 'Fx2la', 'WeactLa2') @($features['drivers\libusb-1.0.dll'] | Sort-Object) 'libusb used by four'
     Assert-Equal @('Bridge') @($features['drivers\libsigrok.dll']) 'libsigrok'
     Assert-Equal @('Bridge') @($features['drivers\glib-2.0-0.dll']) 'library of library'
     $fixture.Owners.Remove('drivers\libusb-1.0.dll')
     $fixture.Owners.Remove('drivers\glib-2.0-0.dll')
     $withoutOwner = Get-FixtureFeatures $fixture
-    Assert-Equal @('Bridge', 'Dla', 'Fx2la') @($withoutOwner['drivers\libusb-1.0.dll'] | Sort-Object) 'libusb without owner'
+    Assert-Equal @('Bridge', 'Dla', 'Fx2la', 'WeactLa2') @($withoutOwner['drivers\libusb-1.0.dll'] | Sort-Object) 'libusb without owner'
     Assert-Equal @('Bridge') @($withoutOwner['drivers\glib-2.0-0.dll']) 'library of library without owner'
 }
 
@@ -977,7 +987,9 @@ Test-Case 'manifest needs every repo with full commit' {
         $path = Join-Path $root 'manifest.json'
         $good = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'manifest.json') -Raw
         [System.IO.File]::WriteAllText($path, $good)
-        Assert-Equal 4 @((Read-Manifest $path).repos).Count 'repo count'
+        Assert-Equal 5 @((Read-Manifest $path).repos).Count 'repo count'
+        [System.IO.File]::WriteAllText($path, ($good -replace '"name": "bitoscope-weact-la2"', '"name": "other"'))
+        Assert-Throws { Read-Manifest $path } 'must name repo bitoscope-weact-la2 once'
         [System.IO.File]::WriteAllText($path, ($good -replace '"name": "bitoscope-fx2la"', '"name": "other"'))
         Assert-Throws { Read-Manifest $path } 'must name repo bitoscope-fx2la once'
         [System.IO.File]::WriteAllText($path, $good)
@@ -997,10 +1009,24 @@ function New-NightlyManifestText {
     {"name": "bitoscope", "url": "https://example.invalid/a.git", "branch": "main", "commit": "1111111111111111111111111111111111111111"},
     {"name": "bitoscope-fnirsi-dla", "url": "https://example.invalid/b.git", "branch": "main", "commit": "2222222222222222222222222222222222222222"},
     {"name": "bitoscope-sigrok-bridge", "url": "https://example.invalid/c.git", "branch": "main", "commit": "3333333333333333333333333333333333333333"},
-    {"name": "bitoscope-fx2la", "url": "https://example.invalid/d.git", "branch": "master", "commit": "4444444444444444444444444444444444444444"}
+    {"name": "bitoscope-fx2la", "url": "https://example.invalid/d.git", "branch": "master", "commit": "4444444444444444444444444444444444444444"},
+    {"name": "bitoscope-weact-la2", "url": "https://example.invalid/e.git", "branch": "main", "commit": "5555555555555555555555555555555555555555"}
   ]
 }
 '@
+}
+
+Test-Case 'source already at commit of branch entry is kept without fetching' {
+    $root = New-TempFolder
+    try {
+        $folder = Join-Path $root 'repo'
+        & git init --quiet $folder
+        & git -C $folder -c user.name=t -c user.email=t@example.invalid commit --quiet --allow-empty -m one
+        $commit = (& git -C $folder rev-parse HEAD).Trim()
+        $entry = [pscustomobject]@{ name = 'bitoscope-weact-la2'; url = 'https://example.invalid/none.git'; branch = 'main'; commit = $commit }
+        Sync-Repo $entry $folder (Join-Path $root 'logs')
+        Assert-Equal $commit ((& git -C $folder rev-parse HEAD).Trim()) 'commit after sync'
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
 Test-Case 'manifest takes branch instead of tag' {

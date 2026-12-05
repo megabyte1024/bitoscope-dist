@@ -28,7 +28,7 @@ from pathlib import Path
 TARGETS = ("all", "fetch", "build", "stage", "package", "nightly-manifest", "nightly-notes", "nightly-changed")
 
 REPOS = {"main": "bitoscope", "dla": "bitoscope-fnirsi-dla", "bridge": "bitoscope-sigrok-bridge",
-         "fx2la": "bitoscope-fx2la"}
+         "fx2la": "bitoscope-fx2la", "weact": "bitoscope-weact-la2"}
 
 ARCH = "x86_64"
 
@@ -230,7 +230,7 @@ def sync_repo(repo: Repo, folder: Path, steps: Steps) -> None:
     if (folder / ".git").exists():
         head = subprocess.run(["git", "-C", str(folder), "rev-parse", "HEAD"], capture_output=True, text=True)
         if head.returncode == 0 and head.stdout.strip() == repo.commit:
-            print(f"==> {repo.name} is at {repo.tag} ({repo.commit})", flush=True)
+            print(f"==> {repo.name} is at {repo.ref_text} ({repo.commit})", flush=True)
             return
         remove_tree(folder)
     folder.mkdir(parents=True)
@@ -471,6 +471,10 @@ class Distribution:
         self.steps.run("Configure fx2la", ["cmake", "-S", str(fx2la), "-B", str(fx2la / "build"),
                                            "-DCMAKE_BUILD_TYPE=Release"], attempts=NETWORK_ATTEMPTS)
         self.steps.run("Build fx2la", ["cmake", "--build", str(fx2la / "build"), "--parallel", str(jobs)])
+        weact = self.source("weact")
+        self.steps.run("Configure weact", ["cmake", "-S", str(weact), "-B", str(weact / "build"),
+                                           "-DCMAKE_BUILD_TYPE=Release"], attempts=NETWORK_ATTEMPTS)
+        self.steps.run("Build weact", ["cmake", "--build", str(weact / "build"), "--parallel", str(jobs)])
         cmake_project(self.steps, "dla", dla, jobs, [], [])
         cmake_project(self.steps, "main", main, jobs, [f"-DCMAKE_INSTALL_PREFIX={main / 'deps'}"],
                       ["-DBITOSCOPE_GUI_TEST_HOOK=OFF"])
@@ -498,7 +502,7 @@ class Distribution:
             remove_tree(folder)
         stage.mkdir(parents=True)
         owners: dict[str, str] = {}
-        for key in ("main", "dla", "bridge", "fx2la"):
+        for key in ("main", "dla", "bridge", "fx2la", "weact"):
             build = self.source(key) / "build"
             if not (build / "CMakeCache.txt").is_file():
                 raise DistError(f"{REPOS[key]} is not built: run target build first")
@@ -513,6 +517,7 @@ class Distribution:
         copies = {self.source("dla") / "LICENSE": "fnirsi_dla-LICENSE.txt",
                   bridge / "COPYING": "sigrok_bridge-COPYING.txt",
                   self.source("fx2la") / "COPYING": "fx2la-COPYING.txt",
+                  self.source("weact") / "LICENSE": "weact_la2-LICENSE.txt",
                   bridge / "third_party" / "libsigrok" / "COPYING": "libsigrok-COPYING.txt"}
         for source, name in copies.items():
             if not source.is_file():

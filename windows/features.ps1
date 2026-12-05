@@ -4,10 +4,19 @@ Set-StrictMode -Version 3
 
 function Get-DriverFeatureDefinitions {
     return @(
-        [pscustomobject]@{ Id = 'Demo'; Title = 'Demo driver (simulated signals, no hardware)'; Property = 'INSTALL_DEMO'; Program = 'demo.exe'; Repo = 'bitoscope' },
-        [pscustomobject]@{ Id = 'Dla'; Title = 'FNIRSI DLA-16 driver'; Property = 'INSTALL_DLA'; Program = 'fnirsi_dla.exe'; Repo = 'bitoscope-fnirsi-dla' },
-        [pscustomobject]@{ Id = 'Bridge'; Title = 'Sigrok bridge driver (USB analyzers supported by libsigrok)'; Property = 'INSTALL_SIGROK'; Program = 'sigrok_bridge.exe'; Repo = 'bitoscope-sigrok-bridge' },
-        [pscustomobject]@{ Id = 'Fx2la'; Title = 'FX2LA driver (Cypress FX2 analyzers)'; Property = 'INSTALL_FX2LA'; Program = 'fx2la.exe'; Repo = 'bitoscope-fx2la' })
+        [pscustomobject]@{ Id = 'Demo'; Title = 'Demo driver (simulated signals, no hardware)'; Property = 'INSTALL_DEMO'; Program = 'demo.exe'; Repo = 'bitoscope'; Zip = '' },
+        [pscustomobject]@{ Id = 'Dla'; Title = 'FNIRSI DLA-16 driver'; Property = 'INSTALL_DLA'; Program = 'fnirsi_dla.exe'; Repo = 'bitoscope-fnirsi-dla'; Zip = 'dla-driver' },
+        [pscustomobject]@{ Id = 'Bridge'; Title = 'Sigrok bridge driver (USB analyzers supported by libsigrok)'; Property = 'INSTALL_SIGROK'; Program = 'sigrok_bridge.exe'; Repo = 'bitoscope-sigrok-bridge'; Zip = 'sigrok-bridge-driver' },
+        [pscustomobject]@{ Id = 'Fx2la'; Title = 'FX2LA driver (Cypress FX2 analyzers)'; Property = 'INSTALL_FX2LA'; Program = 'fx2la.exe'; Repo = 'bitoscope-fx2la'; Zip = 'fx2la-driver' },
+        [pscustomobject]@{ Id = 'WeactLa2'; Title = 'WeAct Studio Logic Analyzer V2 driver'; Property = 'INSTALL_WEACT_LA2'; Program = 'weact_la2.exe'; Repo = 'bitoscope-weact-la2'; Zip = 'weact-la2-driver' })
+}
+
+function Get-PartialZips {
+    $zips = [ordered]@{ application = 'application' }
+    foreach ($definition in Get-DriverFeatureDefinitions) {
+        if ($definition.Zip -ne '') { $zips[$definition.Id] = $definition.Zip }
+    }
+    return $zips
 }
 
 function Get-FileFeatures([string[]]$Relatives, [hashtable]$Owners, [scriptblock]$ImportsOf) {

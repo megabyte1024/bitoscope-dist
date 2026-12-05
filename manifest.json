@@ -24,6 +24,12 @@
       "url": "https://github.com/megabyte1024/bitoscope-fx2la.git",
       "branch": "master",
       "commit": "6e21a0e44932339235a41cec314c56ece61685d2"
+    },
+    {
+      "name": "bitoscope-weact-la2",
+      "url": "https://github.com/megabyte1024/bitoscope-weact-la2.git",
+      "branch": "main",
+      "commit": "e881f8b1d94873767b7b26c4c381850bf1266564"
     }
   ]
 }
