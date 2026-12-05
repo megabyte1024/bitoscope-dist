@@ -2,17 +2,19 @@
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
 from datetime import date, datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build  # noqa: E402
 
 MANIFEST = (Path(__file__).resolve().parents[1] / "manifest.json").read_text()
+RELEASE_LINE = ".".join(json.loads(MANIFEST)["version"].split(".")[:2])
 
 
 class ManifestTest(unittest.TestCase):
@@ -75,7 +77,7 @@ class NightlyTest(unittest.TestCase):
         data = build.nightly_manifest(manifest, lambda url: heads[url], date(2026, 11, 20))
         nightly = build.parse_manifest(json.dumps(data))
         self.assertTrue(nightly.nightly)
-        self.assertEqual(nightly.version, "0.4.26324")
+        self.assertEqual(nightly.version, f"{RELEASE_LINE}.26324")
         self.assertEqual([(repo.branch, repo.tag, repo.commit) for repo in nightly.repos.values()],
                          [("main", None, f"{index}" * 40) for index in range(1, len(build.REPOS) + 1)])
 
@@ -92,6 +94,68 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(build.base_name(nightly), "bitoscope-nightly")
 
 
+class ReleaseManifestTest(unittest.TestCase):
+    def test_lightweight_tag_gives_its_commit(self):
+        output = f"{'a' * 40}\trefs/tags/v0.5.0\n"
+        self.assertEqual(build.parse_tag_commit(output, "v0.5.0"), "a" * 40)
+
+    def test_annotated_tag_gives_commit_it_points_at_not_tag_object(self):
+        output = f"{'b' * 40}\trefs/tags/v0.5.0\n{'c' * 40}\trefs/tags/v0.5.0^{{}}\n"
+        self.assertEqual(build.parse_tag_commit(output, "v0.5.0"), "c" * 40)
+
+    def test_missing_tag_gives_nothing(self):
+        self.assertIsNone(build.parse_tag_commit("", "v0.5.0"))
+        self.assertIsNone(build.parse_tag_commit(f"{'d' * 40}\trefs/tags/v0.5.01\n", "v0.5.0"))
+
+    def test_every_repo_is_pinned_to_its_version_tag_and_commit(self):
+        manifest = build.parse_manifest(MANIFEST)
+        commits = {repo.url: f"{index}" * 40 for index, repo in enumerate(manifest.repos.values(), 1)}
+        asked = []
+
+        def tag_commit_of(url, tag):
+            asked.append(tag)
+            return commits[url]
+
+        data = build.release_manifest(manifest, "0.6.0", tag_commit_of)
+        release = build.parse_manifest(json.dumps(data))
+        self.assertEqual(release.version, "0.6.0")
+        self.assertFalse(release.nightly)
+        self.assertEqual(set(asked), {"v0.6.0"})
+        self.assertEqual([(repo.name, repo.url, repo.tag, repo.branch, repo.commit) for repo in release.repos.values()],
+                         [(repo.name, repo.url, "v0.6.0", None, f"{index}" * 40)
+                          for index, repo in enumerate(manifest.repos.values(), 1)])
+
+    def test_repos_without_version_tag_are_all_named_and_nothing_is_made(self):
+        manifest = build.parse_manifest(MANIFEST)
+        with_tag = {manifest.repos["bitoscope"].url, manifest.repos["bitoscope-fx2la"].url}
+        with self.assertRaisesRegex(build.DistError, "^no tag v0.6.0 in bitoscope-fnirsi-dla, bitoscope-sigrok-bridge, "
+                                                     "bitoscope-weact-la2$"):
+            build.release_manifest(manifest, "0.6.0", lambda url, tag: "1" * 40 if url in with_tag else None)
+
+    def test_version_that_is_not_major_minor_patch_is_refused(self):
+        manifest = build.parse_manifest(MANIFEST)
+        for version in ("v0.6.0", "0.6", "0.6.0-rc1", ""):
+            with self.assertRaisesRegex(build.DistError, f"^release version '{re.escape(version)}' is not MAJOR.MINOR.PATCH"):
+                build.release_manifest(manifest, version, lambda url, tag: "1" * 40)
+
+    def test_command_writes_manifest_file_and_names_every_pin(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "manifest.json"
+            path.write_text(MANIFEST)
+            manifest = build.parse_manifest(MANIFEST)
+            commits = {repo.url: f"{index}" * 40 for index, repo in enumerate(manifest.repos.values(), 1)}
+            original = build.remote_tag_commit
+            build.remote_tag_commit = lambda url, tag: commits[url]
+            try:
+                self.assertEqual(build.main(["release-manifest", "--manifest", str(path), "--release-version", "0.6.0"]), 0)
+            finally:
+                build.remote_tag_commit = original
+            written = build.parse_manifest(path.read_text())
+            self.assertEqual(written.version, "0.6.0")
+            self.assertEqual({repo.commit for repo in written.repos.values()}, set(commits.values()))
+            self.assertTrue(path.read_text().endswith("}\n"))
+
+
 class NightlyNotesTest(unittest.TestCase):
     def nightly(self, commits=None):
         manifest = build.parse_manifest(MANIFEST)
@@ -104,7 +168,7 @@ class NightlyNotesTest(unittest.TestCase):
 
     def test_notes_name_version_time_and_every_commit(self):
         notes = self.notes(self.nightly())
-        self.assertIn("Bitoscope Nightly 0.4.26325, built 2026-11-21 02:05 UTC", notes)
+        self.assertIn(f"Bitoscope Nightly {RELEASE_LINE}.26325, built 2026-11-21 02:05 UTC", notes)
         for index, name in enumerate(build.REPOS.values(), 1):
             self.assertIn(f"- {name} main ({str(index) * 40})", notes)
 
@@ -278,6 +342,34 @@ class ListingTest(unittest.TestCase):
         self.assertEqual(build.plugins_missing_from_listing(["demo", "fnirsi_dla", "sigrok_bridge"], listing),
                          ["fnirsi_dla"])
         self.assertEqual(build.plugins_missing_from_listing(["demo"], "demo-extra: x\n"), ["demo"])
+
+
+class WorkPathTest(unittest.TestCase):
+    def test_work_folder_whose_path_libsigrok_configure_refuses_is_refused_before_anything_runs(self):
+        with self.assertRaisesRegex(build.DistError, r"^work folder '/home/john smith/work' contains ' '"):
+            build.require_work_path(PurePosixPath("/home/john smith/work"))
+        for character in ("\t", "\n", '"', "#", "$", "&", "'", "`", "\\"):
+            with self.assertRaisesRegex(build.DistError, re.escape(f"contains {character!r}")):
+                build.require_work_path(PurePosixPath(f"/build{character}1/work"))
+        with self.assertRaisesRegex(build.DistError, re.escape("pass --work with path free of spaces and of \" # $ & ' ` \\") + "$"):
+            build.require_work_path(PurePosixPath("/a b/work"))
+        build.require_work_path(PurePosixPath("/home/runner/work/bitoscope-dist/bitoscope-dist/work/linux"))
+        build.require_work_path(PurePosixPath("/tmp/build_1-2.x/work"))
+
+
+class ReadyTest(unittest.TestCase):
+    def test_build_and_stage_refuse_at_once_and_name_every_repo_not_yet_fetched_or_built(self):
+        with tempfile.TemporaryDirectory() as root:
+            folders = {name: Path(root) / name for name in ("repo-one", "repo-two", "repo-three")}
+            (folders["repo-two"] / ".git").mkdir(parents=True)
+            with self.assertRaisesRegex(build.DistError, "^repo-one, repo-three not fetched: run target fetch first$"):
+                build.require_ready(folders, ".git", "fetched", "fetch")
+            (folders["repo-one"] / ".git").mkdir(parents=True)
+            (folders["repo-three"] / ".git").mkdir(parents=True)
+            build.require_ready(folders, ".git", "fetched", "fetch")
+            with self.assertRaisesRegex(build.DistError,
+                                        "^repo-one, repo-two, repo-three not built: run target build first$"):
+                build.require_ready(folders, "build/CMakeCache.txt", "built", "build")
 
 
 class MergeTest(unittest.TestCase):

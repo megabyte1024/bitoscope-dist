@@ -53,6 +53,12 @@ function Assert-BuildTools([string]$Vcpkg) {
 
 function Get-Source([string]$Key) { return Join-Path $Work "src\$($Repos[$Key])" }
 
+function Get-SourceFolders {
+    $folders = [ordered]@{}
+    foreach ($key in $Repos.Keys) { $folders[$Repos[$key]] = Get-Source $key }
+    return $folders
+}
+
 function Invoke-Fetch($Data) {
     foreach ($key in $Repos.Keys) {
         Sync-Repo (Get-ManifestRepo $Data $Repos[$key]) (Get-Source $key) (Join-Path $Work 'logs')
@@ -71,6 +77,7 @@ function Invoke-CMakeProject([string]$Key, [string[]]$DepsOptions, [string[]]$Op
 function Invoke-Build {
     $vcpkg = Get-VcpkgRoot
     Assert-BuildTools $vcpkg
+    Assert-ReposReady (Get-SourceFolders) '.git' 'fetched' 'fetch'
     $logs = Join-Path $Work 'logs'
     $toolchain = Join-Path $vcpkg 'scripts\buildsystems\vcpkg.cmake'
 
@@ -150,6 +157,7 @@ function Invoke-Stage($Data) {
     $vs = Get-VisualStudio
     $stage = Get-StageFolder $Data
     $installs = Join-Path $Work 'install'
+    Assert-ReposReady (Get-SourceFolders) 'build\CMakeCache.txt' 'built' 'build'
     foreach ($folder in @($stage, $installs)) {
         if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
     }
@@ -157,7 +165,6 @@ function Invoke-Stage($Data) {
     $owners = @{}
     foreach ($key in @('main', 'dla', 'bridge', 'fx2la', 'weact')) {
         $source = Get-Source $key
-        if (-not (Test-Path -LiteralPath "$source\build\CMakeCache.txt")) { throw "$($Repos[$key]) is not built: run target build first" }
         $prefix = Join-Path $installs $key
         Invoke-Step "Install $key" 'cmake' @('--install', "$source\build", '--config', 'Release', '--prefix', $prefix) -Logs (Join-Path $Work 'logs')
         Merge-Tree $prefix $stage $Repos[$key] $owners
@@ -338,6 +345,7 @@ if ($FirmwareDir -ne '') { $FirmwareDir = [System.IO.Path]::GetFullPath($Firmwar
 $data = Read-Manifest $Manifest
 $Naming = Get-Naming $data
 $Work = [System.IO.Path]::GetFullPath($Work)
+Assert-WorkPath $Work
 $Out = [System.IO.Path]::GetFullPath($Out)
 switch ($Target) {
     'fetch' { Invoke-Fetch $data }

@@ -153,6 +153,24 @@ function Save-FirmwareForCache([string]$Target, [string]$Cache) {
     return 'saved'
 }
 
+$MaxWorkPathLength = 80
+
+function Assert-WorkPath([string]$Work) {
+    if ($Work.Length -gt $MaxWorkPathLength) {
+        throw "work folder '$Work' is $($Work.Length) characters long, at most $MaxWorkPathLength work: Windows build tools fail on paths over 260 characters and build makes paths of about 175 characters inside work folder; pass -Work with shorter path"
+    }
+    foreach ($character in @(' ', "`t", '#', '$', '&', "'", '`')) {
+        if ($Work.Contains($character)) {
+            throw "work folder '$Work' contains '$character', which libsigrok's configure refuses: pass -Work with path free of spaces and of # `$ & ' ``"
+        }
+    }
+}
+
+function Assert-ReposReady([System.Collections.IDictionary]$Folders, [string]$Marker, [string]$State, [string]$Target) {
+    $missing = @($Folders.Keys | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Folders[$_] $Marker)) })
+    if ($missing.Count -gt 0) { throw "$($missing -join ', ') not ${State}: run target $Target first" }
+}
+
 function Get-GitOutput([string]$Folder, [string[]]$Arguments) {
     $output = & git -C $Folder @Arguments 2>$null
     if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed in $Folder" }

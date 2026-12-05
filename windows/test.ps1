@@ -1056,6 +1056,36 @@ Test-Case 'release and nightly have own names and upgrade codes' {
     } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
+Test-Case 'build and stage refuse at once and name every repo not yet fetched or built' {
+    $root = New-TempFolder
+    try {
+        $folders = [ordered]@{ 'repo-one' = (Join-Path $root 'one'); 'repo-two' = (Join-Path $root 'two'); 'repo-three' = (Join-Path $root 'three') }
+        New-Item -ItemType Directory -Force -Path (Join-Path $folders['repo-two'] '.git') | Out-Null
+        Assert-Throws { Assert-ReposReady $folders '.git' 'fetched' 'fetch' } '^repo-one, repo-three not fetched: run target fetch first$'
+        New-Item -ItemType Directory -Force -Path (Join-Path $folders['repo-one'] '.git'), (Join-Path $folders['repo-three'] '.git') | Out-Null
+        Assert-ReposReady $folders '.git' 'fetched' 'fetch'
+        Assert-Throws { Assert-ReposReady $folders 'build\CMakeCache.txt' 'built' 'build' } '^repo-one, repo-two, repo-three not built: run target build first$'
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
+Test-Case 'work folder whose path libsigrok configure refuses is refused before anything runs' {
+    $spaced = 'C:\Users\John Smith\bitoscope-dist\work\windows'
+    Assert-Throws { Assert-WorkPath $spaced } ('^' + [regex]::Escape("work folder '$spaced' contains ' '"))
+    foreach ($character in @('#', '$', '&', "'", '`')) {
+        Assert-Throws { Assert-WorkPath "C:\build$($character)1\work" } ([regex]::Escape("contains '$character'"))
+    }
+    Assert-Throws { Assert-WorkPath 'C:\a b\work' } 'pass -Work with path free of spaces and of # \$ & '' `$'
+    Assert-WorkPath 'C:\Users\megabyte\source\repos\bitoscope-dist\work\windows'
+    Assert-WorkPath 'D:\build_1-2.x\work'
+}
+
+Test-Case 'work folder so long that build paths inside it pass 260 characters is refused before anything runs' {
+    $longest = 'C:\' + ('w' * 77)
+    Assert-WorkPath $longest
+    $tooLong = $longest + 'w'
+    Assert-Throws { Assert-WorkPath $tooLong } ('^' + [regex]::Escape("work folder '$tooLong' is 81 characters long, at most 80 work: Windows build tools fail on paths over 260 characters and build makes paths of about 175 characters inside work folder; pass -Work with shorter path") + '$')
+}
+
 Write-Host ''
 if ($script:Failures.Count -gt 0) {
     Write-Host "$($script:Failures.Count) of $($script:Count) tests failed:"

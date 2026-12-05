@@ -23,9 +23,10 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePath
 
-TARGETS = ("all", "fetch", "build", "stage", "package", "nightly-manifest", "nightly-notes", "nightly-changed")
+TARGETS = ("all", "fetch", "build", "stage", "package", "release-manifest", "nightly-manifest", "nightly-notes",
+           "nightly-changed")
 
 REPOS = {"main": "bitoscope", "dla": "bitoscope-fnirsi-dla", "bridge": "bitoscope-sigrok-bridge",
          "fx2la": "bitoscope-fx2la", "weact": "bitoscope-weact-la2"}
@@ -183,6 +184,40 @@ def nightly_manifest(manifest: Manifest, head_of, day: date) -> dict:
     return {"version": nightly_version(manifest.version, day), "nightly": True, "repos": repos}
 
 
+def parse_tag_commit(ls_remote_output: str, tag: str) -> str | None:
+    direct = peeled = None
+    for line in ls_remote_output.splitlines():
+        commit, _, ref = line.partition("\t")
+        if ref == f"refs/tags/{tag}^{{}}":
+            peeled = commit
+        elif ref == f"refs/tags/{tag}":
+            direct = commit
+    return peeled or direct
+
+
+def remote_tag_commit(url: str, tag: str) -> str | None:
+    result = subprocess.run(["git", "ls-remote", "--tags", url, tag, f"{tag}^{{}}"], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise DistError(f"git ls-remote {url} failed:\n{result.stderr.strip()}")
+    return parse_tag_commit(result.stdout, tag)
+
+
+def release_manifest(manifest: Manifest, version: str, tag_commit_of) -> dict:
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise DistError(f"release version '{version}' is not MAJOR.MINOR.PATCH (example: 0.5.0)")
+    tag = f"v{version}"
+    repos, missing = [], []
+    for repo in manifest.repos.values():
+        commit = tag_commit_of(repo.url, tag)
+        if commit is None:
+            missing.append(repo.name)
+        else:
+            repos.append({"name": repo.name, "url": repo.url, "tag": tag, "commit": commit})
+    if missing:
+        raise DistError(f"no tag {tag} in {', '.join(missing)}")
+    return {"version": version, "repos": repos}
+
+
 @dataclass
 class Steps:
     logs: Path
@@ -278,6 +313,22 @@ def provide_firmware(fetch, target: Path, cache: Path | None) -> str:
     if cache is not None and result != "cached" and has_firmware(target):
         copy_firmware(target, cache)
     return result
+
+
+CONFIGURE_REFUSES = (" ", "\t", "\n", '"', "#", "$", "&", "'", "`", "\\")
+
+
+def require_work_path(work: PurePath) -> None:
+    for character in CONFIGURE_REFUSES:
+        if character in str(work):
+            raise DistError(f"work folder '{work}' contains {character!r}, which libsigrok's configure refuses: "
+                            "pass --work with path free of spaces and of \" # $ & ' ` \\")
+
+
+def require_ready(folders: dict[str, Path], marker: str, state: str, target: str) -> None:
+    missing = [name for name, folder in folders.items() if not (folder / marker).exists()]
+    if missing:
+        raise DistError(f"{', '.join(missing)} not {state}: run target {target} first")
 
 
 def require_tools() -> None:
@@ -442,6 +493,9 @@ class Distribution:
     def source(self, key: str) -> Path:
         return self.work / "src" / REPOS[key]
 
+    def sources(self) -> dict[str, Path]:
+        return {REPOS[key]: self.source(key) for key in REPOS}
+
     @property
     def stage(self) -> Path:
         return self.work / "stage" / base_name(self.manifest)
@@ -456,6 +510,7 @@ class Distribution:
 
     def build(self) -> None:
         require_tools()
+        require_ready(self.sources(), ".git", "fetched", "fetch")
         main, dla, bridge, fx2la = (self.source(key) for key in ("main", "dla", "bridge", "fx2la"))
         jobs = build_jobs(main, self.arguments.jobs)
         self.steps.run("Build libsigrok", ["sh", "scripts/build_libsigrok_linux.sh"], cwd=bridge)
@@ -498,14 +553,13 @@ class Distribution:
     def stage_files(self) -> None:
         stage = self.stage
         installs = self.work / "install"
+        require_ready(self.sources(), "build/CMakeCache.txt", "built", "build")
         for folder in (stage, installs, self.checker.parent):
             remove_tree(folder)
         stage.mkdir(parents=True)
         owners: dict[str, str] = {}
         for key in ("main", "dla", "bridge", "fx2la", "weact"):
             build = self.source(key) / "build"
-            if not (build / "CMakeCache.txt").is_file():
-                raise DistError(f"{REPOS[key]} is not built: run target build first")
             prefix = installs / key
             self.steps.run(f"Install {key}", ["cmake", "--install", str(build), "--prefix", str(prefix)])
             merge_tree(prefix, stage, REPOS[key], owners)
@@ -689,6 +743,9 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--tools-dir", type=Path, default=Path.home() / ".cache" / "bitoscope-dist-tools")
     parser.add_argument("--nightly-manifest-out", type=Path, default=root / "nightly-manifest.json",
                         help="target nightly-manifest: file to write (default: %(default)s)")
+    parser.add_argument("--release-version", default=None,
+                        help="target release-manifest: version whose tag v<version> every repo has; "
+                             "rewrites --manifest with those tags and their commits")
     parser.add_argument("--previous-notes", type=Path, default=None,
                         help="target nightly-changed: file with the notes of the earlier nightly (missing: changed)")
     parser.add_argument("--firmware-dir", type=Path, default=None,
@@ -713,6 +770,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{repo['name']}: {repo['branch']} at {repo['commit']}")
             print(f"Nightly manifest {arguments.nightly_manifest_out}, version {data['version']}.")
             return 0
+        if arguments.target == "release-manifest":
+            if arguments.release_version is None:
+                raise DistError("target release-manifest needs --release-version, for example --release-version 0.5.0")
+            data = release_manifest(manifest, arguments.release_version, remote_tag_commit)
+            arguments.manifest.write_text(json.dumps(data, indent=2) + "\n", newline="\n")
+            for repo in data["repos"]:
+                print(f"{repo['name']}: tag {repo['tag']} at {repo['commit']}")
+            print(f"Manifest {arguments.manifest}, version {data['version']}.")
+            return 0
         if arguments.target == "nightly-notes":
             print(nightly_notes(manifest, datetime.now(timezone.utc)), end="")
             return 0
@@ -723,6 +789,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if sys.platform != "linux":
             raise DistError(f"Linux only, not {sys.platform}")
+        require_work_path(arguments.work)
         distribution = Distribution(arguments, manifest)
         if arguments.target in ("all", "fetch"):
             distribution.fetch()
