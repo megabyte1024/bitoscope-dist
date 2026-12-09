@@ -227,8 +227,18 @@ function Find-UserUninstallEntry([string]$Name) {
     return @($found)
 }
 
-function Invoke-TestMsiexec([string[]]$Arguments) {
-    $process = Invoke-ProgramAndWait @{ FilePath = "$env:SystemRoot\System32\msiexec.exe"; ArgumentList = (ConvertTo-MsiexecArguments $Arguments) }
+function Invoke-TestMsiexec([string[]]$Arguments, [int]$TimeoutSeconds = 0) {
+    if ($TimeoutSeconds -le 0) {
+        $process = Invoke-ProgramAndWait @{ FilePath = "$env:SystemRoot\System32\msiexec.exe"; ArgumentList = (ConvertTo-MsiexecArguments $Arguments) }
+        return $process.ExitCode
+    }
+    $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList (ConvertTo-MsiexecArguments $Arguments) -PassThru
+    [void]$process.Handle
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        $process.Kill()
+        [void]$process.WaitForExit(30000)
+        throw "msiexec $($Arguments -join ' ') did not end within $TimeoutSeconds s (message box waiting for click?) and was stopped"
+    }
     return $process.ExitCode
 }
 
@@ -262,7 +272,7 @@ Test-Case 'silent install without properties is per machine when elevated (not e
     }
 }
 
-function Use-PerUserInstall([scriptblock]$Check, [string[]]$ExtraProperties = @()) {
+function Use-PerUserInstall([scriptblock]$Check, [string[]]$ExtraProperties = @(), [string]$UiLevel = '/qn', [int]$TimeoutSeconds = 0) {
     $root = New-TempFolder
     $product = New-UniqueTestProduct
     $msi = Join-Path $root 'test.msi'
@@ -270,7 +280,7 @@ function Use-PerUserInstall([scriptblock]$Check, [string[]]$ExtraProperties = @(
     try {
         New-TestStage (Join-Path $root 'stage')
         New-MsiPackage -Stage (Join-Path $root 'stage') -OutputPath $msi -WorkFolder (Join-Path $root 'work') -Product $product
-        Assert-Equal 0 (Invoke-TestMsiexec (@('/i', $msi, '/qn', 'MSIINSTALLPERUSER=1', '/l*v', (Join-Path $root 'install.log')) + $ExtraProperties)) 'per-user install exit code'
+        Assert-Equal 0 (Invoke-TestMsiexec (@('/i', $msi, $UiLevel, 'MSIINSTALLPERUSER=1', '/l*v', (Join-Path $root 'install.log')) + $ExtraProperties) $TimeoutSeconds) 'per-user install exit code'
         & $Check $root $product $shortcut
         Assert-Equal 0 (Invoke-TestMsiexec @('/x', $msi, '/qn', '/l*v', (Join-Path $root 'uninstall.log'))) 'uninstall exit code'
         Assert-Equal 0 @(Find-UserUninstallEntry $product.Name).Count 'uninstall entries after uninstall'
@@ -288,6 +298,13 @@ function Use-PerUserInstall([scriptblock]$Check, [string[]]$ExtraProperties = @(
 
 Test-Case 'per-user install records itself for current user and uninstall removes record' {
     Use-PerUserInstall {
+        param($root, $product, $shortcut)
+        if (-not (Test-InstallationRecord $product.UpgradeCode)) { throw "no record $($product.UpgradeCode) under HKCU\Software\Bitoscope\Installations" }
+    }
+}
+
+Test-Case 'install with setup dialog sequence (reduced UI) runs every action of it without error' {
+    Use-PerUserInstall -UiLevel '/qr' -TimeoutSeconds 120 -Check {
         param($root, $product, $shortcut)
         if (-not (Test-InstallationRecord $product.UpgradeCode)) { throw "no record $($product.UpgradeCode) under HKCU\Software\Bitoscope\Installations" }
     }

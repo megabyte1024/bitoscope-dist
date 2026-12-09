@@ -226,6 +226,8 @@ function New-MsiTables($Product, [object[]]$Files, [hashtable]$FileFeatures = @{
         @('s72', 'i2', 'l255', 'L255', 'L0', 's72') @('Registry')
     $regLocator = New-MsiTable 'RegLocator' @('Signature_', 'Root', 'Key', 'Name', 'Type') @('s72', 'i2', 's255', 'S255', 'I2') @('Signature_')
     $appSearch = New-MsiTable 'AppSearch' @('Property', 'Signature_') @('s72', 's72') @('Property', 'Signature_')
+    $signatureTable = New-MsiTable 'Signature' @('Signature', 'FileName', 'MinVersion', 'MaxVersion', 'MinSize', 'MaxSize', 'MinDate', 'MaxDate', 'Languages') `
+        @('s72', 's255', 'S20', 'S20', 'I4', 'I4', 'I4', 'I4', 'S255') @('Signature')
 
     $customAction = New-MsiTable 'CustomAction' @('Action', 'Type', 'Source', 'Target', 'ExtendedType') `
         @('s72', 'i2', 'S72', 'S255', 'I4') @('Action')
@@ -354,7 +356,7 @@ function New-MsiTables($Product, [object[]]$Files, [hashtable]$FileFeatures = @{
             @('CostInitialize', 800), @('FileCost', 900), @('CostFinalize', 1000), @('ExecuteAction', 1300))
     }
     $tables = @($directory, $component, $file, $feature, $featureCondition, $featureComponents, $media, $property, $upgrade, $launch, $shortcut, $customAction,
-        $registry, $regLocator, $appSearch) + $ui.Tables
+        $registry, $regLocator, $appSearch, $signatureTable) + $ui.Tables
     foreach ($name in $sequences.Keys) {
         $table = New-MsiTable $name @('Action', 'Condition', 'Sequence') @('s72', 'S255', 'I2') @('Action')
         foreach ($action in $sequences[$name]) {
