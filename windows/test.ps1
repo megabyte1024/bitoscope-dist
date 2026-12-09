@@ -184,8 +184,8 @@ Test-Case 'msi records its installation and scope page starts at scope of earlie
         Assert-Equal 'Main' (@((Get-Table 'FeatureComponents').Rows | Where-Object { $_[1] -eq $component[0] }) | ForEach-Object { $_[0] }) 'feature of record'
         $locators = @{}; foreach ($row in (Get-Table 'RegLocator').Rows) { $locators[$row[0]] = $row }
         foreach ($pair in @(@('EARLIERPERMACHINE', 2), @('EARLIERPERUSER', 1))) {
-            $found = @((Get-Table 'AppSearch').Rows | Where-Object { $_[0] -eq $pair[0] } | ForEach-Object { $locators[$_[1]] } |
-                ForEach-Object { "$($_[1]) $($_[2]) $($_[3]) $($_[4])" } | Sort-Object)
+            $found = @((Get-Table 'AppSearch').Rows | Where-Object { $_[0] -eq $pair[0] } |
+                ForEach-Object { $locator = $locators[$_[1]]; "$($locator[1]) $($locator[2]) $($locator[3]) $($locator[4])" } | Sort-Object)
             $expected = @($product.UpgradeCode, $replaced | ForEach-Object { "$($pair[1]) Software\Bitoscope\Installations $($_.Trim('{', '}')) 18" } | Sort-Object)
             Assert-Equal $expected $found "searches that set $($pair[0])"
         }
