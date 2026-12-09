@@ -42,9 +42,16 @@ The Windows setup program and the msi installer let you choose between installin
 (needs administrator rights) and only for yourself (no administrator rights needed), the folder, and
 which drivers to install. The application alone, without any driver, is possible.
 
+On Windows a newer version replaces an installed older one; an older version does not install over a
+newer one. The setup dialog starts with the choice (all users or only yourself) of the installed
+version, so that it is replaced; choosing the other one keeps both. A silent install (`msiexec /qn`,
+setup program `/Q`) replaces only an installation made the same way. Versions up to 0.5.0 do not tell
+setup how they were installed, so for them the dialog starts with its usual choice.
+
 Nightly builds of the newest sources are on the pre-release "nightly", with `nightly` in place of
-the version in each file name. On Windows they install as a separate program, "Bitoscope Nightly",
-beside a release.
+the version in each file name. On Windows they install as "Bitoscope Nightly". Installing a nightly
+build removes an installed release, and installing a release removes an installed nightly build,
+whatever their versions.
 
 ## Licence
 

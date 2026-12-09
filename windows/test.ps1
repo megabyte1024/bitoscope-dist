@@ -146,6 +146,68 @@ Test-Case 'component ids differ between products and stay equal between versions
     } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
+Test-Case 'msi removes every version of each product it replaces and refuses none of them' {
+    $root = New-TempFolder
+    try {
+        New-TestStage $root
+        $replaced = '{5B0F5448-17C3-4625-8FE1-DB6713DEBC75}'
+        $product = New-TestProduct
+        $product | Add-Member -NotePropertyName Replaces -NotePropertyValue @($replaced)
+        $model = New-MsiTables $product (Get-StageFiles $root)
+        function Get-Table($name) { return @($model.Tables | Where-Object { $_.Name -eq $name })[0] }
+        $rows = @((Get-Table 'Upgrade').Rows | Where-Object { $_[0] -eq $replaced })
+        Assert-Equal 1 $rows.Count 'Upgrade rows of replaced upgrade code'
+        Assert-Equal @($replaced, '0.0.0', $null, $null, 257, $null, 'REPLACEDFOUND') $rows[0] 'Upgrade row of replaced upgrade code'
+        $secure = @((Get-Table 'Property').Rows | Where-Object { $_[0] -eq 'SecureCustomProperties' })[0][1] -split ';'
+        if ($secure -notcontains 'REPLACEDFOUND') { throw "SecureCustomProperties [$($secure -join ';')] lacks REPLACEDFOUND" }
+        $refusing = @((Get-Table 'LaunchCondition').Rows | Where-Object { $_[0] -match 'REPLACEDFOUND' })
+        Assert-Equal 0 $refusing.Count 'launch conditions on REPLACEDFOUND'
+        $own = New-MsiTables (New-TestProduct) (Get-StageFiles $root)
+        Assert-Equal 0 @(@($own.Tables | Where-Object { $_.Name -eq 'Upgrade' })[0].Rows | Where-Object { $_[0] -eq $replaced }).Count 'Upgrade rows of product that replaces nothing'
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
+Test-Case 'msi records its installation and scope page starts at scope of earlier installation of itself or of product it replaces' {
+    $root = New-TempFolder
+    try {
+        New-TestStage $root
+        $replaced = '{5B0F5448-17C3-4625-8FE1-DB6713DEBC75}'
+        $product = New-TestProduct
+        $product | Add-Member -NotePropertyName Replaces -NotePropertyValue @($replaced)
+        $model = New-MsiTables $product (Get-StageFiles $root)
+        function Get-Table($name) { return @($model.Tables | Where-Object { $_.Name -eq $name })[0] }
+        $registry = @((Get-Table 'Registry').Rows)
+        Assert-Equal 1 $registry.Count 'Registry rows'
+        Assert-Equal @(-1, 'Software\Bitoscope\Installations', $product.UpgradeCode.Trim('{', '}'), '1') $registry[0][1..4] 'installation record'
+        $component = @((Get-Table 'Component').Rows | Where-Object { $_[0] -eq $registry[0][5] })[0]
+        Assert-Equal @(260, $registry[0][0]) @($component[3], $component[5]) 'record component attributes (64-bit, registry key path) and key path'
+        Assert-Equal 'Main' (@((Get-Table 'FeatureComponents').Rows | Where-Object { $_[1] -eq $component[0] }) | ForEach-Object { $_[0] }) 'feature of record'
+        $locators = @{}; foreach ($row in (Get-Table 'RegLocator').Rows) { $locators[$row[0]] = $row }
+        foreach ($pair in @(@('EARLIERPERMACHINE', 2), @('EARLIERPERUSER', 1))) {
+            $found = @((Get-Table 'AppSearch').Rows | Where-Object { $_[0] -eq $pair[0] } | ForEach-Object { $locators[$_[1]] } |
+                ForEach-Object { "$($_[1]) $($_[2]) $($_[3]) $($_[4])" } | Sort-Object)
+            $expected = @($product.UpgradeCode, $replaced | ForEach-Object { "$($pair[1]) Software\Bitoscope\Installations $($_.Trim('{', '}')) 18" } | Sort-Object)
+            Assert-Equal $expected $found "searches that set $($pair[0])"
+        }
+        $ui = @{}; foreach ($row in (Get-Table 'InstallUISequence').Rows) { $ui[$row[0]] = $row }
+        if ($ui['AppSearch'][2] -ge $ui['SetScopeChoicePerMachine'][2]) { throw 'AppSearch runs after scope choice is set' }
+        $forAllUsers = 'EARLIERPERMACHINE OR (NOT EARLIERPERUSER AND (ALLUSERS=1 OR (ALLUSERS=2 AND Privileged AND NOT MSIINSTALLPERUSER)))'
+        Assert-Equal $forAllUsers $ui['SetScopeChoicePerMachine'][1] 'condition of scope choice for all users'
+        Assert-Equal "NOT ($forAllUsers)" $ui['SetScopeChoicePerUser'][1] 'condition of scope choice for me only'
+        $execute = @{}; foreach ($row in (Get-Table 'InstallExecuteSequence').Rows) { $execute[$row[0]] = $row[2] }
+        if (-not ($execute['InstallValidate'] -lt $execute['RemoveRegistryValues'] -and $execute['RemoveRegistryValues'] -lt $execute['RemoveFiles'])) { throw 'RemoveRegistryValues not between InstallValidate and RemoveFiles' }
+        if (-not ($execute['InstallFiles'] -lt $execute['WriteRegistryValues'] -and $execute['WriteRegistryValues'] -lt $execute['RegisterProduct'])) { throw 'WriteRegistryValues not between InstallFiles and RegisterProduct' }
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
+function Test-InstallationRecord([string]$UpgradeCode) {
+    return $null -ne (Get-ItemProperty -LiteralPath 'HKCU:\Software\Bitoscope\Installations' -Name $UpgradeCode.Trim('{', '}') -ErrorAction SilentlyContinue)
+}
+
+function Remove-InstallationRecord([string]$UpgradeCode) {
+    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Bitoscope\Installations' -Name $UpgradeCode.Trim('{', '}') -ErrorAction SilentlyContinue
+}
+
 function New-UniqueTestProduct {
     $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
     $product = New-TestProduct
@@ -213,12 +275,21 @@ function Use-PerUserInstall([scriptblock]$Check, [string[]]$ExtraProperties = @(
         Assert-Equal 0 (Invoke-TestMsiexec @('/x', $msi, '/qn', '/l*v', (Join-Path $root 'uninstall.log'))) 'uninstall exit code'
         Assert-Equal 0 @(Find-UserUninstallEntry $product.Name).Count 'uninstall entries after uninstall'
         if (Test-Path -LiteralPath $shortcut) { throw "uninstall left $shortcut" }
+        if (Test-InstallationRecord $product.UpgradeCode) { throw "uninstall left record $($product.UpgradeCode) under HKCU\Software\Bitoscope\Installations" }
         $defaultFolder = Join-Path $env:LOCALAPPDATA "Programs\$($product.Folder)"
         if (@(Get-ChildItem -LiteralPath $defaultFolder -Recurse -File -Force -ErrorAction SilentlyContinue).Count -gt 0) { throw "uninstall left files in $defaultFolder" }
     } finally {
         [void](Invoke-TestMsiexec @('/x', $product.ProductCode, '/qn'))
+        Remove-InstallationRecord $product.UpgradeCode
         Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\$($product.Folder)") -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Test-Case 'per-user install records itself for current user and uninstall removes record' {
+    Use-PerUserInstall {
+        param($root, $product, $shortcut)
+        if (-not (Test-InstallationRecord $product.UpgradeCode)) { throw "no record $($product.UpgradeCode) under HKCU\Software\Bitoscope\Installations" }
     }
 }
 
@@ -376,6 +447,85 @@ Test-Case 'two products with same files install side by side per user and uninst
             Remove-Item -LiteralPath (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$($product.Name).lnk") -Force -ErrorAction SilentlyContinue
         }
         Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function New-TestProductVersion($Product, [string]$Version) {
+    $copy = $Product.PSObject.Copy()
+    $copy.Version = $Version
+    $copy.ProductCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+    $copy.PackageCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+    return $copy
+}
+
+function Use-TestProducts([object[]]$Products, [scriptblock]$Check) {
+    $root = New-TempFolder
+    try {
+        New-TestStage (Join-Path $root 'stage')
+        & $Check $root
+    } finally {
+        foreach ($product in $Products) {
+            [void](Invoke-TestMsiexec @('/x', $product.ProductCode, '/qn'))
+            Remove-InstallationRecord $product.UpgradeCode
+            Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\$($product.Folder)") -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$($product.Name).lnk") -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-TestProduct([string]$Root, $Product) {
+    $msi = Join-Path $Root "$($Product.ProductCode).msi"
+    $null = New-MsiPackage -Stage (Join-Path $Root 'stage') -OutputPath $msi -WorkFolder (Join-Path $Root "work-$($Product.ProductCode)") -Product $Product
+    return Invoke-TestMsiexec @('/i', $msi, '/qn', 'MSIINSTALLPERUSER=1', '/l*v', (Join-Path $Root "install-$($Product.ProductCode).log"))
+}
+
+function Assert-TestProductInstalled($Product, [bool]$Expected, [string]$When) {
+    $folder = Join-Path $env:LOCALAPPDATA "Programs\$($Product.Folder)"
+    $shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$($Product.Name).lnk"
+    $files = Test-Path -LiteralPath (Join-Path $folder 'bitoscope_gui.exe')
+    $hasShortcut = Test-Path -LiteralPath $shortcut
+    $entries = @(Find-UserUninstallEntry $Product.Name).Count
+    $expectedEntries = if ($Expected) { 1 } else { 0 }
+    if ($files -ne $Expected -or $hasShortcut -ne $Expected -or $entries -ne $expectedEntries) {
+        throw "$($Product.Name) $($Product.Version) $When`: files $files, Start menu entry $hasShortcut, uninstall entries $entries, expected installed $Expected"
+    }
+}
+
+Test-Case 'newer version replaces older one of same product and older one is refused, per user' {
+    $older = New-UniqueTestProduct
+    $newer = New-TestProductVersion $older '1.2.4'
+    $olderAgain = New-TestProductVersion $older '1.2.3'
+    Use-TestProducts @($older, $newer, $olderAgain) {
+        param($root)
+        Assert-Equal 0 (Install-TestProduct $root $older) 'install of 1.2.3'
+        Assert-Equal 0 (Install-TestProduct $root $newer) 'install of 1.2.4 over 1.2.3'
+        Assert-TestProductInstalled $newer $true 'after 1.2.4 was installed over 1.2.3'
+        Assert-Equal 1603 (Install-TestProduct $root $olderAgain) 'install of 1.2.3 over 1.2.4'
+        Assert-TestProductInstalled $newer $true 'after 1.2.3 was refused'
+        Assert-Equal 0 (Invoke-TestMsiexec @('/x', $newer.ProductCode, '/qn')) 'uninstall of 1.2.4'
+        Assert-TestProductInstalled $newer $false 'after its uninstall'
+    }
+}
+
+Test-Case 'product that replaces other removes it whatever their versions, both ways, per user' {
+    $first = New-UniqueTestProduct
+    $second = New-UniqueTestProduct
+    $second.Version = '1.0.0'
+    $first | Add-Member -NotePropertyName Replaces -NotePropertyValue @($second.UpgradeCode)
+    $second | Add-Member -NotePropertyName Replaces -NotePropertyValue @($first.UpgradeCode)
+    $firstAgain = New-TestProductVersion $first '0.9.0'
+    Use-TestProducts @($first, $second, $firstAgain) {
+        param($root)
+        Assert-Equal 0 (Install-TestProduct $root $first) 'install of first 1.2.3'
+        Assert-Equal 0 (Install-TestProduct $root $second) 'install of second 1.0.0 over first 1.2.3'
+        Assert-TestProductInstalled $first $false 'after second 1.0.0 was installed'
+        Assert-TestProductInstalled $second $true 'after its install over first'
+        Assert-Equal 0 (Install-TestProduct $root $firstAgain) 'install of first 0.9.0 over second 1.0.0'
+        Assert-TestProductInstalled $second $false 'after first 0.9.0 was installed'
+        Assert-TestProductInstalled $firstAgain $true 'after its install over second'
+        Assert-Equal 0 (Invoke-TestMsiexec @('/x', $firstAgain.ProductCode, '/qn')) 'uninstall of first 0.9.0'
+        Assert-TestProductInstalled $firstAgain $false 'after its uninstall'
     }
 }
 
@@ -1053,6 +1203,18 @@ Test-Case 'release and nightly have own names and upgrade codes' {
         Assert-Equal 'Bitoscope' $release.Name
         if ($release.Base -notmatch '^bitoscope-\d+\.\d+\.\d+$') { throw "release base $($release.Base)" }
         if ($release.UpgradeCode -eq $nightly.UpgradeCode) { throw 'release and nightly share upgrade code' }
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
+Test-Case 'release replaces nightly and nightly replaces release' {
+    $root = New-TempFolder
+    try {
+        $path = Join-Path $root 'manifest.json'
+        [System.IO.File]::WriteAllText($path, (New-NightlyManifestText))
+        $nightly = Get-Naming (Read-Manifest $path)
+        $release = Get-Naming (Read-Manifest (Join-Path (Split-Path -Parent $PSScriptRoot) 'manifest.json'))
+        Assert-Equal @($release.UpgradeCode) @($nightly.Replaces) 'upgrade codes nightly replaces'
+        Assert-Equal @($nightly.UpgradeCode) @($release.Replaces) 'upgrade codes release replaces'
     } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 

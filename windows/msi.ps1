@@ -194,14 +194,14 @@ function Get-StageFiles([string]$Stage) {
     return @($files | Sort-Object { $_.Relative.ToLowerInvariant() })
 }
 
-function Get-ProductFeatures($Product) {
-    $property = $Product.PSObject.Properties['Features']
+function Get-ProductList($Product, [string]$Name) {
+    $property = $Product.PSObject.Properties[$Name]
     if ($null -eq $property) { return @() }
     return @($property.Value)
 }
 
 function New-MsiTables($Product, [object[]]$Files, [hashtable]$FileFeatures = @{}) {
-    $driverFeatures = @(Get-ProductFeatures $Product)
+    $driverFeatures = @(Get-ProductList $Product 'Features')
     $knownFeatures = @('Main') + @($driverFeatures | ForEach-Object { $_.Id })
     $directory = New-MsiTable 'Directory' @('Directory', 'Directory_Parent', 'DefaultDir') @('s72', 'S72', 'l255') @('Directory')
     $component = New-MsiTable 'Component' @('Component', 'ComponentId', 'Directory_', 'Attributes', 'Condition', 'KeyPath') `
@@ -221,6 +221,11 @@ function New-MsiTables($Product, [object[]]$Files, [hashtable]$FileFeatures = @{
     $shortcut = New-MsiTable 'Shortcut' @('Shortcut', 'Directory_', 'Name', 'Component_', 'Target', 'Arguments', 'Description',
         'Hotkey', 'Icon_', 'IconIndex', 'ShowCmd', 'WkDir') `
         @('s72', 's72', 'l128', 's72', 's72', 'S255', 'L255', 'I2', 'S72', 'I2', 'I2', 'S72') @('Shortcut')
+
+    $registry = New-MsiTable 'Registry' @('Registry', 'Root', 'Key', 'Name', 'Value', 'Component_') `
+        @('s72', 'i2', 'l255', 'L255', 'L0', 's72') @('Registry')
+    $regLocator = New-MsiTable 'RegLocator' @('Signature_', 'Root', 'Key', 'Name', 'Type') @('s72', 'i2', 's255', 'S255', 'I2') @('Signature_')
+    $appSearch = New-MsiTable 'AppSearch' @('Property', 'Signature_') @('s72', 's72') @('Property', 'Signature_')
 
     $customAction = New-MsiTable 'CustomAction' @('Action', 'Type', 'Source', 'Target', 'ExtendedType') `
         @('s72', 'i2', 'S72', 'S255', 'I4') @('Action')
@@ -300,13 +305,29 @@ function New-MsiTables($Product, [object[]]$Files, [hashtable]$FileFeatures = @{
             @('ALLUSERS', '2'),
             @('ARPNOMODIFY', '1'),
             @('ARPURLINFOABOUT', $Product.Url),
-            @('SecureCustomProperties', (@('UPGRADEFOUND', 'NEWERFOUND') + @($driverFeatures | ForEach-Object { $_.Property }) -join ';')))) {
+            @('SecureCustomProperties', (@('UPGRADEFOUND', 'NEWERFOUND', 'REPLACEDFOUND') + @($driverFeatures | ForEach-Object { $_.Property }) -join ';')))) {
         Add-MsiRow $property $pair
     }
     foreach ($driver in $driverFeatures) { Add-MsiRow $property @($driver.Property, '1') }
     Add-MsiRow $upgrade @($Product.UpgradeCode, $null, $Product.Version, $null, 513, $null, 'UPGRADEFOUND')
     Add-MsiRow $upgrade @($Product.UpgradeCode, $Product.Version, $null, $null, 2, $null, 'NEWERFOUND')
+    foreach ($replaced in @(Get-ProductList $Product 'Replaces')) {
+        Add-MsiRow $upgrade @($replaced, '0.0.0', $null, $null, 257, $null, 'REPLACEDFOUND')
+    }
     Add-MsiRow $launch @('NOT NEWERFOUND', "Newer $($Product.Name) is already installed.")
+
+    $recordKey = 'Software\Bitoscope\Installations'
+    Add-MsiRow $component @('InstallationRecord', (Get-StableGuid "$($Product.UpgradeCode) installation record"), 'INSTALLFOLDER', 260, $null, 'InstallationRecord')
+    Add-MsiRow $featureComponents @('Main', 'InstallationRecord')
+    Add-MsiRow $registry @('InstallationRecord', -1, $recordKey, $Product.UpgradeCode.Trim('{', '}'), '1', 'InstallationRecord')
+    $searched = @($Product.UpgradeCode) + @(Get-ProductList $Product 'Replaces')
+    for ($index = 0; $index -lt $searched.Count; $index++) {
+        foreach ($scope in @(@('EARLIERPERMACHINE', 2, 'Machine'), @('EARLIERPERUSER', 1, 'User'))) {
+            $signature = "Earlier$($scope[2])$index"
+            Add-MsiRow $regLocator @($signature, $scope[1], $recordKey, $searched[$index].Trim('{', '}'), 18)
+            Add-MsiRow $appSearch @($scope[0], $signature)
+        }
+    }
 
     $ui = New-MsiUiTables $Product $perMachine $driverFeatures
     foreach ($pair in $ui.Properties) { Add-MsiRow $property $pair }
@@ -319,11 +340,11 @@ function New-MsiTables($Product, [object[]]$Files, [hashtable]$FileFeatures = @{
             @('FindRelatedProducts', 25), @('LaunchConditions', 100), @('CostInitialize', 800), @('FileCost', 900),
             @('CostFinalize', 1000), @('MigrateFeatureStates', 1200), @('InstallValidate', 1400),
             @('RemoveExistingProducts', 1401), @('InstallInitialize', 1500), @('ProcessComponents', 1600),
-            @('UnpublishFeatures', 1800), @('RemoveShortcuts', 3200), @('RemoveFiles', 3500), @('InstallFiles', 4000),
-            @('CreateShortcuts', 4500), @('RegisterUser', 6000), @('RegisterProduct', 6100), @('PublishFeatures', 6300),
+            @('UnpublishFeatures', 1800), @('RemoveRegistryValues', 2600), @('RemoveShortcuts', 3200), @('RemoveFiles', 3500),
+            @('InstallFiles', 4000), @('CreateShortcuts', 4500), @('WriteRegistryValues', 5000), @('RegisterUser', 6000), @('RegisterProduct', 6100), @('PublishFeatures', 6300),
             @('PublishProduct', 6400), @('InstallFinalize', 6600))
         InstallUISequence = $folderActions + $ui.Sequence + @(
-            @('FindRelatedProducts', 25), @('LaunchConditions', 100), @('CostInitialize', 800), @('FileCost', 900),
+            @('FindRelatedProducts', 25), @('AppSearch', 50), @('LaunchConditions', 100), @('CostInitialize', 800), @('FileCost', 900),
             @('CostFinalize', 1000), @('MigrateFeatureStates', 1200), @('ExecuteAction', 1300))
         AdminExecuteSequence = @(
             @('CostInitialize', 800), @('FileCost', 900), @('CostFinalize', 1000), @('InstallValidate', 1400),
@@ -332,7 +353,8 @@ function New-MsiTables($Product, [object[]]$Files, [hashtable]$FileFeatures = @{
         AdminUISequence = @(
             @('CostInitialize', 800), @('FileCost', 900), @('CostFinalize', 1000), @('ExecuteAction', 1300))
     }
-    $tables = @($directory, $component, $file, $feature, $featureCondition, $featureComponents, $media, $property, $upgrade, $launch, $shortcut, $customAction) + $ui.Tables
+    $tables = @($directory, $component, $file, $feature, $featureCondition, $featureComponents, $media, $property, $upgrade, $launch, $shortcut, $customAction,
+        $registry, $regLocator, $appSearch) + $ui.Tables
     foreach ($name in $sequences.Keys) {
         $table = New-MsiTable $name @('Action', 'Condition', 'Sequence') @('s72', 'S255', 'I2') @('Action')
         foreach ($action in $sequences[$name]) {

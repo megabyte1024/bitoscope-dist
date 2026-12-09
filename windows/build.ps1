@@ -214,6 +214,7 @@ function Get-Product($Data) {
         Version = $Data.version
         Manufacturer = $Manufacturer
         UpgradeCode = $Naming.UpgradeCode
+        Replaces = $Naming.Replaces
         ProductCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
         PackageCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
         Url = $ProjectUrl

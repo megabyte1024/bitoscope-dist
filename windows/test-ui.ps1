@@ -84,6 +84,10 @@ function Select-Control($Element) {
     $Element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
 }
 
+function Test-ControlSelected($Element) {
+    return [bool]$Element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+}
+
 function Get-ToggleState($Element) {
     return [string]$Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
 }
@@ -291,6 +295,44 @@ Test-Case 'setup exe with /Q installs silently, for me only when not administrat
         Assert-Equal 0 $setup.ExitCode 'silent setup exe exit code'
         $expected = if ($elevated) { Join-Path $env:ProgramFiles $product.Folder } else { Join-Path $env:LOCALAPPDATA "Programs\$($product.Folder)" }
         if (-not (Test-Path -LiteralPath (Join-Path $expected 'bitoscope_gui.exe'))) { throw "no bitoscope_gui.exe in $expected (elevated: $elevated)" }
+    }
+}
+
+function Get-ScopeChoice([string]$Msi, [string]$Log) {
+    $process = Start-Setup $Msi $Log
+    try {
+        $forMe = Test-ControlSelected (Wait-Control $process 'RadioButton' 'Only for me (no administrator rights needed)')
+        Invoke-Control (Wait-Control $process 'Button' 'Cancel')
+        Invoke-Control (Wait-Control $process 'Button' 'Yes')
+        Invoke-Control (Wait-Control $process 'Button' 'Finish')
+        if (-not $process.WaitForExit(60000)) { throw 'installer did not end after cancel' }
+    } finally { if (-not $process.HasExited) { $process.Kill() } }
+    if ($forMe) { return 'perUser' }
+    return 'perMachine'
+}
+
+Test-Case 'scope page starts at only for me when earlier version is installed only for me' {
+    Use-UiSetup {
+        param($root, $product, $msi)
+        if ((Get-ScopeChoice $msi (Join-Path $root 'ui-scope-1.log')) -eq 'perUser') {
+            Write-Host '      skipped: scope page starts at only for me without earlier installation as well (standard user)'
+            return
+        }
+        $earlier = $product.PSObject.Copy()
+        $earlier.Version = '0.9.0'
+        $earlier.ProductCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+        $earlier.PackageCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+        $earlierMsi = Join-Path $root 'earlier.msi'
+        try {
+            New-MsiPackage -Stage (Join-Path $root 'stage') -OutputPath $earlierMsi -WorkFolder (Join-Path $root 'work-earlier') -Product $earlier `
+                -FileFeatures @{ 'drivers\demo.exe' = @('Demo'); 'drivers\fnirsi_dla.exe' = @('Dla') }
+            $install = Invoke-ProgramAndWait @{ FilePath = "$env:SystemRoot\System32\msiexec.exe"; ArgumentList = (ConvertTo-MsiexecArguments @('/i', $earlierMsi, '/qn', 'MSIINSTALLPERUSER=1')) }
+            Assert-Equal 0 $install.ExitCode 'install of earlier version for me only'
+            Assert-Equal 'perUser' (Get-ScopeChoice $msi (Join-Path $root 'ui-scope-2.log')) 'scope page start with earlier version installed only for me'
+        } finally {
+            [void](Invoke-ProgramAndWait @{ FilePath = "$env:SystemRoot\System32\msiexec.exe"; ArgumentList = (ConvertTo-MsiexecArguments @('/x', $earlier.ProductCode, '/qn')) })
+            Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\$($earlier.Folder)") -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 

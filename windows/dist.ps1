@@ -38,18 +38,23 @@ function Get-RefText($Repo) {
     return "branch $(Get-Field $Repo 'branch')"
 }
 
+$ReleaseUpgradeCode = '{140CE35C-0B96-4A07-83C9-03B4E1B59042}'
+$NightlyUpgradeCode = '{5B0F5448-17C3-4625-8FE1-DB6713DEBC75}'
+
 function Get-Naming($Manifest) {
     if ((Get-Field $Manifest 'nightly') -eq $true) {
         return [pscustomobject]@{
             Name = 'Bitoscope Nightly'
             Base = 'bitoscope-nightly'
-            UpgradeCode = '{5B0F5448-17C3-4625-8FE1-DB6713DEBC75}'
+            UpgradeCode = $NightlyUpgradeCode
+            Replaces = @($ReleaseUpgradeCode)
         }
     }
     return [pscustomobject]@{
         Name = 'Bitoscope'
         Base = "bitoscope-$($Manifest.version)"
-        UpgradeCode = '{140CE35C-0B96-4A07-83C9-03B4E1B59042}'
+        UpgradeCode = $ReleaseUpgradeCode
+        Replaces = @($NightlyUpgradeCode)
     }
 }
 

@@ -137,6 +137,7 @@ function New-MsiUiTables($Product, [string]$PerMachine, [object[]]$DriverFeature
         Add-MsiRow $actionText $row
     }
 
+    $forAllUsers = "EARLIERPERMACHINE OR (NOT EARLIERPERUSER AND ($PerMachine))"
     return [pscustomobject]@{
         Tables = @($dialog, $control, $event, $mapping, $radio, $checkBox, $style, $actionText)
         Properties = @(, @('DefaultUIFont', 'DefaultFont'))
@@ -144,8 +145,8 @@ function New-MsiUiTables($Product, [string]$PerMachine, [object[]]$DriverFeature
             , @('SetScopeChoicePerMachine', 51, 'INSTALLSCOPE', 'perMachine', $null)
             , @('SetScopeChoicePerUser', 51, 'INSTALLSCOPE', 'perUser', $null))
         Sequence = @(
-            , @('SetScopeChoicePerMachine', 720, $PerMachine)
-            , @('SetScopeChoicePerUser', 730, "NOT ($PerMachine)")
+            , @('SetScopeChoicePerMachine', 720, $forAllUsers)
+            , @('SetScopeChoicePerUser', 730, "NOT ($forAllUsers)")
             , @('FatalError', -3, $null)
             , @('UserExit', -2, $null)
             , @('ExitDialog', -1, $null)
