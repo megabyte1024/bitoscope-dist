@@ -163,7 +163,7 @@ NOTES_COMMIT_LINE = re.compile(r"^- (\S+) \S+ \(([0-9a-f]{40})\)\s*$", re.MULTIL
 def nightly_notes(manifest: Manifest, built: datetime) -> str:
     lines = [f"Bitoscope Nightly {manifest.version}, built {built:%Y-%m-%d %H:%M} UTC from newest commits:", ""]
     lines += [f"- {repo.name} {repo.branch} ({repo.commit})" for repo in manifest.repos.values()]
-    lines += ["", "Installs as separate program Bitoscope Nightly, beside release."]
+    lines += ["", "On Windows, installing it replaces installed release. On Linux, AppImage is file of its own."]
     return "\n".join(lines) + "\n"
 
 

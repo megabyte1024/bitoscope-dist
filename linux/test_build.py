@@ -172,6 +172,11 @@ class NightlyNotesTest(unittest.TestCase):
         for index, name in enumerate(build.REPOS.values(), 1):
             self.assertIn(f"- {name} main ({str(index) * 40})", notes)
 
+    def test_notes_say_what_installing_does_to_release(self):
+        notes = self.notes(self.nightly())
+        self.assertIn("On Windows, installing it replaces installed release.", notes)
+        self.assertNotIn("beside release", notes)
+
     def test_commits_are_read_back_from_notes(self):
         manifest = self.nightly()
         self.assertEqual(build.commits_in_notes(self.notes(manifest)),
