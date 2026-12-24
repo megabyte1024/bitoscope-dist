@@ -341,6 +341,46 @@ class LibraryTest(unittest.TestCase):
         self.assertIsNone(build.package_of_path("dpkg-query: no path found matching pattern /x\n"))
 
 
+class FullLicenseTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.common = Path(folder.name) / "common"
+        self.licenses = Path(folder.name) / "licenses"
+        self.common.mkdir()
+        self.licenses.mkdir()
+        self.common.joinpath("GPL-3").write_text("text of GPL-3")
+        self.common.joinpath("LGPL-2.1").write_text("text of LGPL-2.1")
+        self.common.joinpath("GPL").symlink_to("GPL-3")
+
+    def copied(self, notes):
+        build.copy_full_licenses(notes, "libx1", self.licenses, self.common)
+        return {path.name: path.read_text() for path in self.licenses.iterdir()}
+
+    def test_text_that_license_notes_refer_to_is_shipped(self):
+        notes = "see /usr/share/common-licenses/LGPL-2.1. Or `/usr/share/common-licenses/GPL-3'."
+        self.assertEqual(self.copied(notes), {"GPL-3": "text of GPL-3", "LGPL-2.1": "text of LGPL-2.1"})
+
+    def test_list_in_braces_names_several_texts(self):
+        self.assertEqual(sorted(self.copied("/usr/share/common-licenses/{GPL-3,LGPL-2.1}")), ["GPL-3", "LGPL-2.1"])
+
+    def test_link_ships_text_it_leads_to(self):
+        self.assertEqual(self.copied("/usr/share/common-licenses/GPL"), {"GPL-3": "text of GPL-3"})
+
+    def test_notes_without_reference_ship_nothing_more(self):
+        self.assertEqual(self.copied("License: MIT"), {})
+
+    def test_missing_text_stops_build(self):
+        with self.assertRaisesRegex(build.DistError, "Artistic.*libx1"):
+            self.copied("/usr/share/common-licenses/Artistic")
+
+
+class SourcesTest(unittest.TestCase):
+    def test_firmware_is_named_with_address_of_its_source(self):
+        self.assertIn("https://sigrok.org/download/source/sigrok-firmware-fx2lafw/", build.FIRMWARE_SOURCE)
+        self.assertNotIn("/binary/", build.FIRMWARE_SOURCE)
+
+
 class ListingTest(unittest.TestCase):
     def test_plugin_missing_from_listing_is_named(self):
         listing = "demo: 1 device\n  demo-0  Demo device\nsigrok_bridge: no device\n"

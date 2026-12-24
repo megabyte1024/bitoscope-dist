@@ -39,6 +39,14 @@ CHECKER = "bitoscope_cli"
 
 TEST_HOOK_STRING = b"BITOSCOPE_TEST_INPUT"
 
+COMMON_LICENSES = Path("/usr/share/common-licenses")
+
+# WHY: Full stop that ends sentence is no part of name, and Debian also writes {MPL-1.1,GPL-2} after folder.
+COMMON_LICENSE_REFERENCE = re.compile(r"/usr/share/common-licenses/(\{[^}]*\}|[\w.-]*\w)")
+
+FIRMWARE_SOURCE = ("fx2lafw firmware: source at https://sigrok.org/download/source/sigrok-firmware-fx2lafw/ (version named in "
+                   "bitoscope-sigrok-bridge scripts/fetch_sigrok_firmware.sh; bitoscope-fx2la uses the same files)")
+
 PACKAGES = {
     "libusb-1.0": "libusb-1.0-0-dev",
     "vulkan": "libvulkan-dev",
@@ -434,6 +442,16 @@ def package_of_path(dpkg_search_output: str) -> str | None:
     return None
 
 
+def copy_full_licenses(notes: str, package: str, licenses: Path, common: Path = COMMON_LICENSES) -> None:
+    for reference in COMMON_LICENSE_REFERENCE.findall(notes):
+        for name in reference.strip("{}").split(","):
+            text = common / name.strip()
+            if not text.is_file():
+                raise DistError(f"{text} is missing: license text of bundled package {package} cannot be shipped")
+            text = text.resolve()
+            shutil.copy2(text, licenses / text.name)
+
+
 def elf_files(root: Path) -> list[Path]:
     found = []
     for path in sorted(root.rglob("*")):
@@ -641,6 +659,7 @@ class Distribution:
             if not copyright.is_file():
                 raise DistError(f"{copyright} is missing: licence of bundled package {package} cannot be shipped")
             shutil.copy2(copyright, licenses / f"{package}-copyright.txt")
+            copy_full_licenses(copyright.read_text(errors="replace"), package, licenses)
 
         bridge = self.source("bridge")
         libsigrok = git_output(bridge / "third_party" / "libsigrok", "rev-parse", "HEAD")
@@ -650,8 +669,7 @@ class Distribution:
             repo = self.manifest.repos[name]
             lines.append(f"{repo.name}: {repo.url}, {repo.ref_text}, commit {repo.commit}")
         lines += [f"libsigrok: https://github.com/sigrokproject/libsigrok.git, commit {libsigrok}",
-                  "fx2lafw firmware: https://sigrok.org/download/binary/sigrok-firmware-fx2lafw/ (version named in "
-                  "bitoscope-sigrok-bridge scripts/fetch_sigrok_firmware.sh; bitoscope-fx2la uses the same files)"]
+                  FIRMWARE_SOURCE]
         os_release = Path("/etc/os-release").read_text(errors="replace") if Path("/etc/os-release").is_file() else ""
         distribution = re.search(r'^PRETTY_NAME="?([^"\n]*)', os_release, re.MULTILINE)
         lines.append(f"Libraries in drivers/lib come from {distribution.group(1) if distribution else 'build system'} "
