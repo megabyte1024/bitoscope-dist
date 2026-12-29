@@ -1,35 +1,35 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "repos": [
     {
       "name": "bitoscope",
       "url": "https://github.com/megabyte1024/bitoscope.git",
-      "tag": "v0.5.0",
-      "commit": "be3bc7c69263611277c42024ed1dd0de479ef530"
+      "tag": "v0.6.0",
+      "commit": "1999fb433dbe2bdbe11c3ad3a35cbeb408924694"
     },
     {
       "name": "bitoscope-fnirsi-dla",
       "url": "https://github.com/megabyte1024/bitoscope-fnirsi-dla.git",
-      "tag": "v0.5.0",
-      "commit": "2568e348f2f32565b890cf3f590bbabe1749023c"
+      "tag": "v0.6.0",
+      "commit": "41cf3ad4a8f1fb588d3a3c8858162db77d47cf8d"
     },
     {
       "name": "bitoscope-sigrok-bridge",
       "url": "https://github.com/megabyte1024/bitoscope-sigrok-bridge.git",
-      "tag": "v0.5.0",
-      "commit": "8cc4640dfce8c9c56154f2fb6ccf0915014a1503"
+      "tag": "v0.6.0",
+      "commit": "9f2debcbdaf2f1cb56d5f505e65256c81161bde1"
     },
     {
       "name": "bitoscope-fx2la",
       "url": "https://github.com/megabyte1024/bitoscope-fx2la.git",
-      "tag": "v0.5.0",
-      "commit": "5d7c16c4ccb2d27b9187c382586a78d16bdf078e"
+      "tag": "v0.6.0",
+      "commit": "499eb06c09e594a72e39dd66ca16ba194222f84f"
     },
     {
       "name": "bitoscope-weact-la2",
       "url": "https://github.com/megabyte1024/bitoscope-weact-la2.git",
-      "tag": "v0.5.0",
-      "commit": "27139208eee54e9571120d0d3b25bcce0ef1eeda"
+      "tag": "v0.6.0",
+      "commit": "3e986f0b8a3e4b8eed96c94a091d8306640c5e5c"
     }
   ]
 }
