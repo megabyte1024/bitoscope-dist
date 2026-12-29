@@ -143,7 +143,7 @@ function Write-Sources($Data, [string]$Licenses, [string]$Vcpkg) {
     $vcpkgCommit = Get-GitOutput $Vcpkg @('rev-parse', 'HEAD')
     $lines += @(
         "libsigrok: https://github.com/sigrokproject/libsigrok.git, commit $libsigrok",
-        'fx2lafw firmware: https://sigrok.org/download/binary/sigrok-firmware-fx2lafw/ (version named in bitoscope-sigrok-bridge scripts/fetch_sigrok_firmware.sh; bitoscope-fx2la uses the same files)',
+        'fx2lafw firmware: source at https://sigrok.org/download/source/sigrok-firmware-fx2lafw/ (version named in bitoscope-sigrok-bridge scripts/fetch_sigrok_firmware.sh; bitoscope-fx2la uses the same files)',
         "glib, libzip, libusb and libraries they use: vcpkg ports, https://github.com/microsoft/vcpkg.git, commit $vcpkgCommit",
         'MinGW runtime of libsigrok (libgcc, libwinpthread): MSYS2 UCRT64 packages, https://packages.msys2.org',
         '',
